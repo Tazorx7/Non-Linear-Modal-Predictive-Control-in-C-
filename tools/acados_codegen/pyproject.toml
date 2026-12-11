@@ -1,0 +1,12 @@
+[project]
+name = "nmpc-acados-codegen"
+version = "0.1.0"
+description = "Build-time CasADi and acados solver generation for NMPC Drone"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "acados_template==0.5.1",
+    "casadi==3.8.1",
+]
+
+[tool.uv.sources]
+acados_template = { git = "https://github.com/acados/acados.git", tag = "v0.6.1", subdirectory = "interfaces/acados_template" }
