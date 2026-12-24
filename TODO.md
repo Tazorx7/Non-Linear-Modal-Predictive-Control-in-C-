@@ -27,6 +27,9 @@ means its tests/evidence exist; it does not imply real-flight readiness.
   stage-varying obstacle, hard node and inter-sample clearance plus
   acceleration constraints, and independent Python/C++ trajectory checks;
   verify using the pinned `uv` environment.
+- [x] **C++ controller integration:** implement `AcadosController`, feed the
+  validated state/reference/obstacle data into the generated OCP, and test
+  empty/single-obstacle inputs plus the measured initial state.
 - [x] **Exploratory solver timing:** collect five C++ solve-call samples for
   20/40/80-step horizons and one/two obstacle cases.
 - [x] **Collision-challenging prototype benchmark:** demonstrate replanning at
@@ -87,6 +90,9 @@ means its tests/evidence exist; it does not imply real-flight readiness.
   instructions for the acados C runtime.
 - [x] Generate a small C++-linkable acados OCP and verify solver generation,
   linking, and a smoke solve without any flight-stack dependency.
+- [x] Integrate the generated solver behind the C++ `Controller` interface;
+  update the OCP initial-state bounds from live state and allow unused
+  generated obstacle slots.
 - [x] Measure nominal SQP solve time across 20/40/80-step horizons, 0.20/0.10/
   0.05 s sample times, and one/two sphere constraints with a moving obstacle.
 - [x] Benchmark a colliding direct-line reference against the moving obstacle:

@@ -47,7 +47,7 @@ Parameters parameters_for_stage(double tau, double next_tau) {
     const auto reference = reference_for_stage(tau);
     std::copy(reference.begin(), reference.end(), parameters.begin());
     for (int obstacle = 0; obstacle < nmpc_codegen::obstacle_count; ++obstacle) {
-        const int offset = 7 + 7 * obstacle;
+        const int offset = 7 + 8 * obstacle;
         const auto center_for_tau = [obstacle](double value) {
             return obstacle == 0 ? std::array<double, 3>{-0.5 + value, 0.0, 0.0}
                                  : std::array<double, 3>{0.0, 5.0, 0.0};
@@ -59,13 +59,14 @@ Parameters parameters_for_stage(double tau, double next_tau) {
             parameters[offset + 4 + axis] = next_center[axis];
         }
         parameters[offset + 3] = obstacle_radius_m + safety_margin_m;
+        parameters[offset + 7] = 1.0;
     }
     return parameters;
 }
 
 double clearance(const std::array<double, 3>& position,
                  const Parameters& parameters, int obstacle) {
-    const int offset = 7 + 7 * obstacle;
+    const int offset = 7 + 8 * obstacle;
     const double north = position[0] - parameters[offset];
     const double east = position[1] - parameters[offset + 1];
     const double down = position[2] - parameters[offset + 2];
@@ -185,7 +186,7 @@ int main() {
 
             for (int obstacle = 0; obstacle < nmpc_codegen::obstacle_count;
                  ++obstacle) {
-                const int offset = 7 + 7 * obstacle;
+                const int offset = 7 + 8 * obstacle;
                 Parameters interpolated_parameters =
                     parameters_by_stage[stage];
                 for (int axis = 0; axis < 3; ++axis) {

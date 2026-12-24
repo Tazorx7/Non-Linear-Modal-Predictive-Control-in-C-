@@ -78,6 +78,7 @@ def parameters_for_stage(stage: int) -> np.ndarray:
         parameters.extend(obstacle_center_for_stage(stage, obstacle))
         parameters.append(OBSTACLE_RADIUS_M + SAFETY_MARGIN_M)
         parameters.extend(obstacle_center_for_stage(next_stage, obstacle))
+        parameters.append(1.0)
     return np.array(parameters)
 
 
@@ -89,7 +90,7 @@ def minimum_clearance(
     for stage, state in enumerate(states):
         parameters = stage_parameters[stage]
         for obstacle in range(OBSTACLE_COUNT):
-            offset = 7 + 7 * obstacle
+            offset = 7 + 8 * obstacle
             center = parameters[offset : offset + 3]
             radius = parameters[offset + 3] - SAFETY_MARGIN_M
             minimum = min(minimum, np.linalg.norm(state[:3] - center) - radius)
@@ -106,7 +107,7 @@ def minimum_clearance(
                 + 0.5 * control[:3] * elapsed**2
             )
             for obstacle in range(OBSTACLE_COUNT):
-                offset = 7 + 7 * obstacle
+                offset = 7 + 8 * obstacle
                 start_center = start_parameters[offset : offset + 3]
                 end_center = start_parameters[offset + 4 : offset + 7]
                 center = start_center + fraction * (end_center - start_center)
@@ -156,6 +157,20 @@ inline int solve(SolverCapsule* capsule) {{
     return {prefix}_acados_solve(capsule);
 }}
 
+inline int set_initial_state(SolverCapsule* capsule, double* state) {{
+    auto* config = {prefix}_acados_get_nlp_config(capsule);
+    auto* dims = {prefix}_acados_get_nlp_dims(capsule);
+    auto* input = {prefix}_acados_get_nlp_in(capsule);
+    auto* output = {prefix}_acados_get_nlp_out(capsule);
+    int status = ocp_nlp_constraints_model_set(
+        config, dims, input, output, 0, "lbx", state);
+    if (status != 0) {{
+        return status;
+    }}
+    return ocp_nlp_constraints_model_set(
+        config, dims, input, output, 0, "ubx", state);
+}}
+
 inline void get(SolverCapsule* capsule, int stage, const char* field, void* value) {{
     ocp_nlp_out_get(
         {prefix}_acados_get_nlp_config(capsule),
@@ -187,6 +202,11 @@ inline int free_capsule(SolverCapsule* capsule) {{
 
 }}  // namespace nmpc_codegen
 """,
+        encoding="utf-8",
+    )
+    (OUTPUT / "nmpc_solver.cmake").write_text(
+        f'set(NMPC_ACADOS_SOLVER_LIBRARY "{OUTPUT / library_name}")\n'
+        f'set(NMPC_ACADOS_INSTALL_DIR "{ACADOS_INSTALL}")\n',
         encoding="utf-8",
     )
     return api_header
@@ -236,7 +256,7 @@ def build_and_check_solver() -> None:
     state = ca.SX.sym("state", 7)
     state_derivative = ca.SX.sym("state_derivative", 7)
     control = ca.SX.sym("control", 4)
-    parameters = ca.SX.sym("parameters", 7 + 7 * OBSTACLE_COUNT)
+    parameters = ca.SX.sym("parameters", 7 + 8 * OBSTACLE_COUNT)
 
     model = AcadosModel()
     model.name = "nmpc_obstacle_avoidance"
@@ -261,11 +281,13 @@ def build_and_check_solver() -> None:
     terminal_constraints = []
     timestep = HORIZON_SECONDS / HORIZON_STEPS
     for obstacle in range(OBSTACLE_COUNT):
-        offset = 7 + 7 * obstacle
+        offset = 7 + 8 * obstacle
         center = parameters[offset : offset + 3]
         radius_squared = parameters[offset + 3] ** 2
+        active = parameters[offset + 7]
         clearance_squared = (
-            ca.sumsqr(state[0:3] - center) - radius_squared
+            active * (ca.sumsqr(state[0:3] - center) - radius_squared)
+            + (1.0 - active)
         )
         path_constraints.append(clearance_squared)
         terminal_constraints.append(clearance_squared)
@@ -280,7 +302,9 @@ def build_and_check_solver() -> None:
             next_center = parameters[offset + 4 : offset + 7]
             interpolated_center = center + fraction * (next_center - center)
             path_constraints.append(
-                ca.sumsqr(position - interpolated_center) - radius_squared
+                active
+                * (ca.sumsqr(position - interpolated_center) - radius_squared)
+                + (1.0 - active)
             )
     path_constraints.append(
         MAX_ACCELERATION_MPS2**2 - ca.sumsqr(control[0:3])

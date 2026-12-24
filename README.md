@@ -1,10 +1,16 @@
 # NMPC Drone
 
-A C++ foundation for a companion-computer nonlinear model predictive controller for multirotor trajectory tracking and static/dynamic obstacle avoidance. The planned runtime solver is acados, with CasADi and the Python `acados_template` toolchain for code generation; the generated C solver will be called by the C++ runtime. Flight-stack communication is planned over MAVLink for ArduPilot and PX4.
+A C++ foundation for a companion-computer nonlinear model predictive controller for multirotor trajectory tracking and static/dynamic obstacle avoidance. The optional runtime solver is acados, with CasADi and the Python `acados_template` toolchain used for code generation; the generated C solver is called from C++. Flight-stack communication is planned over MAVLink for ArduPilot and PX4.
 
 ## Status
 
-The C++ build and core input validation are in place, and an isolated acados prototype generates and solves a two-sphere OCP from both Python and C++. One sphere has a stage-varying center; the other is static. The prototype is not integrated into the application. The controller runtime, MAVLink integration, and SITL workflows are not implemented; running `nmpc_app` does not connect to or control a vehicle.
+The C++ build and core input validation are in place. The acados OCP can be
+generated and run from the C++ `AcadosController`, which implements the
+`Controller` interface and accepts validated state, reference, and obstacle
+inputs. The generated prototype configuration supports one or two spherical
+obstacles and uses a fixed horizon selected at code-generation time. The
+controller is not yet connected to a vehicle data source; running `nmpc_app`
+does not connect to or control a vehicle.
 
 Obstacle predictions use spherical samples in local NED coordinates. A single sample at time zero represents a static obstacle; multiple samples represent a moving obstacle, linearly interpolated and required to cover the prediction horizon. `coverage_valid` must confirm the obstacle data covers the predicted reachable region; an empty obstacle list is accepted only with that confirmation. State, reference, and obstacle timestamps use the host monotonic clock. The initial validation defaults are a 100 ms maximum input age and a 2 s prediction horizon; tune them from SITL measurements before operational use.
 
@@ -43,6 +49,26 @@ does not converge within 300 SQP iterations and is rejected. The setup
 downloads and builds acados under the ignored `build/_deps/` directory.
 Python is used only for code generation and the prototype solve; the generated
 solver is also called from a C++ smoke executable.
+
+The optional `nmpc_acados` target is not part of the default dependency-free
+build. Enable it after generating the solver:
+
+```sh
+cmake -S . -B build -DNMPC_ENABLE_ACADOS=ON
+cmake --build build
+ctest --test-dir build --output-on-failure
+```
+
+`AcadosController` validates inputs against a 100 ms age limit and the
+generated prediction horizon. It rejects more obstacles than the generated
+solver supports, handles empty obstacle sets, sets the measured state as the
+OCP initial condition, and returns only a finite command within the generated
+input bounds. The current model uses fixed tracking weights, a 0.2 m obstacle
+margin, 2.5 m/s² acceleration magnitude limit, and 1 rad/s yaw-rate limit;
+these are prototype settings, not flight-validated parameters.
+Each controller instance owns mutable solver state and must be called from one
+control thread. Executables linking `nmpc_acados` need the acados library
+directory on `LD_LIBRARY_PATH`; CTest configures this for the integration test.
 
 ### Exploratory solver timings
 
@@ -111,17 +137,23 @@ Run the scaffold executable:
 
 ## Architecture
 
-The current dependency direction is:
+The dependency direction is:
 
 ```text
 app -> controller interface -> input validation and shared data types
+acados controller -> controller interface + generated solver
 ```
 
-`Controller` is the solver boundary. The planned acados implementation will consume `ControlProblem` values and produce a `SolveResult`; its generated C code will be called from C++. The separate prototype currently models two spherical obstacles and is not connected to `Controller`. Python is intended only for solver code generation, not the control loop. MAVLink and autopilot-specific adapters will sit outside the controller core. None are implemented yet, so the app is only a buildable entry point.
+`Controller` is the solver boundary. `AcadosController` consumes
+`ControlProblem` values and returns a `SolveResult`; generated C solver code is
+called from C++. Python is used only for solver code generation, not in the
+control loop. MAVLink and autopilot-specific adapters will sit outside the
+controller core and are not implemented yet, so the app is only a buildable
+entry point.
 
-The prototype is limited to two obstacles, fixed radii, and the sample
-trajectory; it does not establish real-time performance. It is not flight
-software.
+The generated model is limited to one or two spherical obstacles, fixed
+tracking weights, and the point-mass position/velocity/yaw model. It does not
+establish real-time performance. It is not flight software.
 
 The validator checks local NED frames, finite state/reference and obstacle values, monotonic input freshness, coverage validity, positive radii, and ordered prediction times spanning the required horizon for moving obstacles. Perception/mapping integration and timestamp conversion from each autopilot or external source remain future work.
 
