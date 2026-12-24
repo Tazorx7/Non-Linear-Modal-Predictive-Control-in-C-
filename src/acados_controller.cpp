@@ -14,8 +14,6 @@ namespace nmpc {
 namespace {
 
 constexpr double safety_margin_m = 0.2;
-constexpr double max_acceleration_mps2 = 2.5;
-constexpr double max_yaw_rate_rad_s = 1.0;
 constexpr double max_input_box_mps2 = 2.0;
 constexpr double command_tolerance = 1e-5;
 constexpr std::size_t state_size = 7;

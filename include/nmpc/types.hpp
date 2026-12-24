@@ -62,4 +62,7 @@ struct ControlCommand {
     double yaw_rate_rad_s{};
 };
 
+inline constexpr double max_acceleration_mps2 = 2.5;
+inline constexpr double max_yaw_rate_rad_s = 1.0;
+
 }  // namespace nmpc

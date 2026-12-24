@@ -26,6 +26,38 @@ if(BUILD_TESTING)
     add_test(NAME nmpc_core_tests COMMAND nmpc_core_tests)
 endif()
 
+option(NMPC_ENABLE_MAVLINK "Build the loopback POSIX UDP MAVLink adapter" OFF)
+if(NMPC_ENABLE_MAVLINK)
+    include(FetchContent)
+    FetchContent_Declare(
+        mavlink_c_library_v2
+        GIT_REPOSITORY https://github.com/mavlink/c_library_v2.git
+        GIT_TAG ab99df59c2f731e4c9bc799ffedfeca564ed9b2c
+    )
+    FetchContent_MakeAvailable(mavlink_c_library_v2)
+
+    add_library(nmpc_mavlink src/mavlink_udp_transport.cpp)
+    target_include_directories(nmpc_mavlink PUBLIC include)
+    target_include_directories(nmpc_mavlink
+        SYSTEM PRIVATE "${mavlink_c_library_v2_SOURCE_DIR}"
+    )
+    target_compile_features(nmpc_mavlink PUBLIC cxx_std_20)
+
+    if(BUILD_TESTING)
+        add_executable(nmpc_mavlink_udp_transport_tests
+            tests/mavlink_udp_transport_test.cpp
+        )
+        target_include_directories(nmpc_mavlink_udp_transport_tests
+            SYSTEM PRIVATE "${mavlink_c_library_v2_SOURCE_DIR}"
+        )
+        target_link_libraries(nmpc_mavlink_udp_transport_tests
+            PRIVATE nmpc_mavlink
+        )
+        add_test(NAME nmpc_mavlink_udp_transport_tests
+                 COMMAND nmpc_mavlink_udp_transport_tests)
+    endif()
+endif()
+
 if(NMPC_ENABLE_ACADOS)
     set(NMPC_ACADOS_CONFIG "${NMPC_ACADOS_GENERATED_DIR}/nmpc_solver.cmake")
     if(NOT EXISTS "${NMPC_ACADOS_CONFIG}")

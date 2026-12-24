@@ -10,7 +10,12 @@ means its tests/evidence exist; it does not imply real-flight readiness.
   input validation, app entry point, and a passing test.
 - [x] **ArduPilot SITL discovery:** found `sim_vehicle.py`, MAVProxy, and the
   `arducopter` SITL binary; launcher help runs. The checkout reports
-  `ArduPilot-4.6.0-beta1-9416-ge96bd9053e`.
+  `AION-Orca-Alpha2-29563-ge96bd9053e-dirty`.
+- [x] **ArduPilot SITL telemetry baseline:** launched a disarmed quad with
+  `--no-rebuild --no-mavproxy --udp --speedup 1`; received STABILIZE heartbeat
+  and LOCAL_POSITION_NED at about 2 Hz after requesting telemetry. Entered
+  Guided (custom mode 4) while disarmed and transmitted six zero-acceleration
+  local-NED setpoints at 2 Hz; no arming occurred.
 - [x] **PX4 SITL discovery:** no `px4` executable or PX4 checkout was found in
   PATH or the common home-directory locations checked; PX4 setup/version still
   needs to be selected.
@@ -34,9 +39,10 @@ means its tests/evidence exist; it does not imply real-flight readiness.
   20/40/80-step horizons and one/two obstacle cases.
 - [x] **Collision-challenging prototype benchmark:** demonstrate replanning at
   N=40/80 and record the N=20 non-convergence case.
-- [>] **Current active task:** compare solver configurations for the
-  collision-challenging case and establish worst-case timing before choosing
-  a rate.
+- [>] **Current active task:** finish the optional MAVLink UDP adapter and
+  validate its behavior in tests and disarmed SITL; then establish a
+  control-cycle budget and representative timing before choosing solver
+  settings or a publication rate.
 
 ## 1. Confirm contracts and measurable targets
 
@@ -98,8 +104,14 @@ means its tests/evidence exist; it does not imply real-flight readiness.
 - [x] Benchmark a colliding direct-line reference against the moving obstacle:
   N=40/80 converge with sampled clearance; N=20 reaches the iteration limit
   and is rejected.
-- [ ] Compare alternative SQP configurations on the difficult direct-line
+- [x] Compare alternative SQP configurations on the difficult direct-line
   case; investigate the N=20 failure without relaxing collision constraints.
+  Fixed-step Gauss-Newton converges at N=20 in 24 iterations with 0.2 m
+  sampled clearance, but its five-run max was 221 ms; exact Hessian failed
+  early, while raising the merit-backtracking cap to 500 converged in 321
+  iterations and took about 3 s. Fixed-step also ran slower than the current
+  setting in single N=40/80 trials. Keep the current default until a control
+  budget and more representative timing data exist.
 - [ ] Record worst-case solve time, convergence/failure status, memory, and
   generated-code integration; select settings only after meeting the target
   control-cycle budget.
@@ -140,12 +152,16 @@ means its tests/evidence exist; it does not imply real-flight readiness.
 
 ## 7. Add shared MAVLink integration
 
-- [ ] Select and pin the C++ MAVLink transport/library and document build
-  integration.
-- [ ] Add a flight-stack-independent transport boundary for state, mode,
-  connection status, setpoint publication, and operator override.
-- [ ] Validate coordinate/frame conversions, timestamps, connection loss, and
-  non-blocking control-loop behavior.
+- [x] Select and pin generated MAVLink C headers and document attribution and
+  optional build integration.
+- [x] Add an optional loopback POSIX UDP adapter that emits a GCS heartbeat,
+  requests local-NED telemetry, reports fresh state/mode/armed status, and
+  publishes bounded acceleration/yaw-rate setpoints without arming or changing
+  modes.
+- [ ] Add explicit connection-status and operator-override reporting to the
+  shared transport boundary.
+- [ ] Validate stack-specific coordinate/frame conversions, connection-loss
+  recovery, and non-blocking control-loop behavior.
 - [ ] Keep mode-entry, setpoint, and handoff differences in stack-specific
   adapters; do not arm or launch automatically.
 
@@ -153,9 +169,18 @@ means its tests/evidence exist; it does not imply real-flight readiness.
 
 - [x] Confirm the installed `arducopter` SITL binary, `sim_vehicle.py`,
   MAVProxy, and checkout version.
-- [ ] Confirm the selected vehicle model and document exact launch commands.
-- [ ] Connect in simulation, observe state, and verify Guided-mode/setpoint
-  requirements without enabling real hardware control.
+- [x] Confirm the quad model and launch the simulator in an isolated output
+  directory with `sim_vehicle.py -v ArduCopter -f quad --no-rebuild
+  --no-mavproxy --udp --speedup 1 --use-dir <isolated-dir>`.
+- [x] Connect in simulation and observe disarmed STABILIZE heartbeat plus
+  local NED position telemetry after requesting a 2 Hz stream.
+- [x] Enter Guided while disarmed and transmit a zero-acceleration local-NED
+  setpoint stream; verify the vehicle stays disarmed.
+- [ ] Verify setpoint acceptance/vehicle response in a controlled SITL
+  scenario. MAVLink provides no direct acknowledgment for this message, and
+  the disarmed baseline cannot verify actuation.
+- [ ] Exercise the C++ UDP adapter against SITL while disarmed; confirm
+  telemetry and message transmission without claiming setpoint actuation.
 - [ ] Run nominal tracking, static/moving obstacle, operator-mode-change, stale
   input, and link-loss scenarios; record results and timing.
 - [ ] Document ArduPilot-specific mode and handoff behavior.

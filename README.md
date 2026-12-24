@@ -1,6 +1,6 @@
 # NMPC Drone
 
-A C++ foundation for a companion-computer nonlinear model predictive controller for multirotor trajectory tracking and static/dynamic obstacle avoidance. The optional runtime solver is acados, with CasADi and the Python `acados_template` toolchain used for code generation; the generated C solver is called from C++. Flight-stack communication is planned over MAVLink for ArduPilot and PX4.
+A C++ foundation for a companion-computer nonlinear model predictive controller for multirotor trajectory tracking and static/dynamic obstacle avoidance. The optional runtime solver is acados, with CasADi and the Python `acados_template` toolchain used for code generation; the generated C solver is called from C++. An optional POSIX UDP adapter uses generated MAVLink C headers for loopback ArduPilot SITL communication.
 
 ## Status
 
@@ -8,9 +8,11 @@ The C++ build and core input validation are in place. The acados OCP can be
 generated and run from the C++ `AcadosController`, which implements the
 `Controller` interface and accepts validated state, reference, and obstacle
 inputs. The generated prototype configuration supports one or two spherical
-obstacles and uses a fixed horizon selected at code-generation time. The
-controller is not yet connected to a vehicle data source; running `nmpc_app`
-does not connect to or control a vehicle.
+obstacles and uses a fixed horizon selected at code-generation time. An
+optional loopback-only MAVLink adapter provides local-NED telemetry and
+acceleration/yaw-rate setpoints, but it is not wired into `nmpc_app`, does not
+change flight modes or arm, and does not establish setpoint acceptance or
+vehicle response.
 
 Obstacle predictions use spherical samples in local NED coordinates. A single sample at time zero represents a static obstacle; multiple samples represent a moving obstacle, linearly interpolated and required to cover the prediction horizon. `coverage_valid` must confirm the obstacle data covers the predicted reachable region; an empty obstacle list is accepted only with that confirmation. State, reference, and obstacle timestamps use the host monotonic clock. The initial validation defaults are a 100 ms maximum input age and a 2 s prediction horizon; tune them from SITL measurements before operational use.
 
@@ -70,6 +72,32 @@ Each controller instance owns mutable solver state and must be called from one
 control thread. Executables linking `nmpc_acados` need the acados library
 directory on `LD_LIBRARY_PATH`; CTest configures this for the integration test.
 
+### Optional MAVLink UDP adapter
+
+The adapter is POSIX/Linux-only and is kept out of the default dependency-free
+build. When enabled, CMake fetches the pinned generated MAVLink C headers and
+builds the loopback transport plus a local fake-peer test:
+
+```sh
+cmake -S . -B build -DNMPC_ENABLE_MAVLINK=ON
+cmake --build build
+ctest --test-dir build --output-on-failure
+```
+
+By default it binds `127.0.0.1:5760`, accepts telemetry only from the configured
+system/component IDs (1/1 by default), requests LOCAL_POSITION_NED and ATTITUDE
+streams, and reports host-monotonic timestamps. It returns no state if
+position, attitude, or heartbeat data is stale or non-finite. Setpoints require
+fresh state and heartbeat and contain only local-NED acceleration and yaw rate,
+bounded by the prototype's 2.5 m/s² acceleration magnitude and 1 rad/s yaw-rate
+limits.
+The adapter never arms or changes modes. It learns the remote UDP endpoint from
+the first matching heartbeat and ignores packets from other endpoints.
+MAVLink setpoint messages have no direct acceptance acknowledgment, so a
+successful UDP send is not evidence of vehicle response. See
+[THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md) for generated-header
+attribution and license terms.
+
 ### Exploratory solver timings
 
 The generated prototype accepts `NMPC_HORIZON_STEPS`, `NMPC_HORIZON_SECONDS`,
@@ -108,12 +136,33 @@ challenging-case measurements are also exploratory and show that nominal
 timings do not represent solver behavior near obstacles. No worst-case timing
 or flight-control rate is established.
 
+For solver comparisons, generation also accepts
+`NMPC_HESSIAN_APPROX` (`GAUSS_NEWTON` or `EXACT`),
+`NMPC_GLOBALIZATION` (`MERIT_BACKTRACKING` or `FIXED_STEP`), and
+`NMPC_MAX_SQP_ITERATIONS` (positive integer). The default configuration remains
+Gauss-Newton, merit backtracking, and 300 iterations. On the N=20 two-obstacle
+direct-line case, one comparison run per setting found:
+
+| Hessian / globalization | Iteration cap | Result | C++ wall time / clearance |
+| --- | ---: | --- | --- |
+| Gauss-Newton / merit backtracking | 300 | Status 2 at 300 iterations | no accepted trajectory |
+| Gauss-Newton / merit backtracking | 500 | Success at 321 iterations | 3011.59 ms / 0.200 m |
+| Gauss-Newton / fixed step | 300 | Success at 24 iterations | 190.65 ms median, 221.29 ms max over 5 runs / 0.200 m |
+| Exact / merit backtracking | 300 | QP minimum-step failure at iteration 3 | no accepted trajectory |
+
+Fixed-step also succeeded in single N=40 and N=80 direct-line runs at 13
+iterations, but took 189.97 ms and 564.40 ms respectively. These are exploratory
+single-run comparisons, not worst-case guarantees. Fixed-step is not selected
+as the default: it improves this N=20 case but regresses the observed N=40/80
+solve time, and the control-cycle budget is still unknown.
+
 Reproduce a case from the project root, then repeat the generated C++ smoke
 executable to collect samples:
 
 ```sh
 NMPC_HORIZON_STEPS=80 NMPC_OBSTACLE_COUNT=2 python3.12 tools/acados_codegen/run_prototype.py
 NMPC_HORIZON_STEPS=40 NMPC_OBSTACLE_COUNT=2 NMPC_REFERENCE_PATH_HEIGHT_M=0 python3.12 tools/acados_codegen/run_prototype.py
+NMPC_HORIZON_STEPS=20 NMPC_OBSTACLE_COUNT=2 NMPC_REFERENCE_PATH_HEIGHT_M=0 NMPC_GLOBALIZATION=FIXED_STEP python3.12 tools/acados_codegen/run_prototype.py
 for trial in 1 2 3 4 5; do
   LD_LIBRARY_PATH=build/_deps/acados-src/lib build/generated/obstacle_avoidance/cpp_runtime_smoke
 done
@@ -128,7 +177,7 @@ Run the scaffold executable:
 ## Project layout
 
 - `include/nmpc/`: public controller and data type interfaces.
-- `src/`: controller-core implementation.
+- `src/`: controller-core and optional transport implementations.
 - `app/`: executable entry point.
 - `tests/`: dependency-free tests registered with CTest.
 - `tools/acados_codegen/`: isolated `uv` environment for solver generation.
@@ -142,18 +191,22 @@ The dependency direction is:
 ```text
 app -> controller interface -> input validation and shared data types
 acados controller -> controller interface + generated solver
+MAVLink UDP adapter -> shared types + generated MAVLink headers
 ```
 
 `Controller` is the solver boundary. `AcadosController` consumes
 `ControlProblem` values and returns a `SolveResult`; generated C solver code is
 called from C++. Python is used only for solver code generation, not in the
-control loop. MAVLink and autopilot-specific adapters will sit outside the
-controller core and are not implemented yet, so the app is only a buildable
-entry point.
+control loop. The optional MAVLink adapter sits outside the controller core;
+the application does not yet compose it with a controller or implement
+autopilot-specific mode and handoff behavior, so the app remains only a
+buildable entry point.
 
 The generated model is limited to one or two spherical obstacles, fixed
 tracking weights, and the point-mass position/velocity/yaw model. It does not
-establish real-time performance. It is not flight software.
+establish real-time performance. The MAVLink adapter is not wired to the
+controller loop and has not demonstrated SITL actuation; this is not flight
+software.
 
 The validator checks local NED frames, finite state/reference and obstacle values, monotonic input freshness, coverage validity, positive radii, and ordered prediction times spanning the required horizon for moving obstacles. Perception/mapping integration and timestamp conversion from each autopilot or external source remain future work.
 

@@ -24,6 +24,9 @@ REFERENCE_PATH_HEIGHT_M = float(
 OBSTACLE_COUNT = int(os.environ.get("NMPC_OBSTACLE_COUNT", "2"))
 HORIZON_STEPS = int(os.environ.get("NMPC_HORIZON_STEPS", "40"))
 HORIZON_SECONDS = float(os.environ.get("NMPC_HORIZON_SECONDS", "4.0"))
+MAX_SQP_ITERATIONS = int(os.environ.get("NMPC_MAX_SQP_ITERATIONS", "300"))
+HESSIAN_APPROX = os.environ.get("NMPC_HESSIAN_APPROX", "GAUSS_NEWTON")
+GLOBALIZATION = os.environ.get("NMPC_GLOBALIZATION", "MERIT_BACKTRACKING")
 CLEARANCE_SAMPLES_PER_INTERVAL = 10
 
 if OBSTACLE_COUNT not in (1, 2):
@@ -34,6 +37,12 @@ if not np.isfinite(HORIZON_SECONDS) or HORIZON_SECONDS <= 0.0:
     raise ValueError("NMPC_HORIZON_SECONDS must be finite and positive")
 if not np.isfinite(REFERENCE_PATH_HEIGHT_M):
     raise ValueError("NMPC_REFERENCE_PATH_HEIGHT_M must be finite")
+if MAX_SQP_ITERATIONS < 1:
+    raise ValueError("NMPC_MAX_SQP_ITERATIONS must be positive")
+if HESSIAN_APPROX not in {"GAUSS_NEWTON", "EXACT"}:
+    raise ValueError("NMPC_HESSIAN_APPROX must be GAUSS_NEWTON or EXACT")
+if GLOBALIZATION not in {"MERIT_BACKTRACKING", "FIXED_STEP"}:
+    raise ValueError("NMPC_GLOBALIZATION must be MERIT_BACKTRACKING or FIXED_STEP")
 
 
 def reference_for_stage(stage: int) -> np.ndarray:
@@ -342,9 +351,9 @@ def build_and_check_solver() -> None:
     ocp.solver_options.integrator_type = "ERK"
     ocp.solver_options.nlp_solver_type = "SQP"
     ocp.solver_options.qp_solver = "PARTIAL_CONDENSING_HPIPM"
-    ocp.solver_options.hessian_approx = "GAUSS_NEWTON"
-    ocp.solver_options.globalization = "MERIT_BACKTRACKING"
-    ocp.solver_options.nlp_solver_max_iter = 300
+    ocp.solver_options.hessian_approx = HESSIAN_APPROX
+    ocp.solver_options.globalization = GLOBALIZATION
+    ocp.solver_options.nlp_solver_max_iter = MAX_SQP_ITERATIONS
     ocp.solver_options.tol_stat = 1e-3
     ocp.solver_options.tol_eq = 1e-8
     ocp.solver_options.tol_ineq = 1e-5
@@ -372,9 +381,14 @@ def build_and_check_solver() -> None:
             solver.set(stage, "u", np.array([ax_guess, ay_guess, 0.0, 0.0]))
 
     status = solver.solve()
+    solve_time_ms = 1e3 * float(solver.get_stats("time_tot"))
+    nlp_iterations = int(solver.get_stats("nlp_iter"))
     if status != 0:
         solver.print_statistics()
-        raise RuntimeError(f"acados solve failed with status {status}")
+        raise RuntimeError(
+            f"acados solve failed with status {status} after {nlp_iterations} "
+            f"SQP iterations ({solve_time_ms:.3f} ms)"
+        )
 
     states = np.array(
         [solver.get(stage, "x") for stage in range(HORIZON_STEPS + 1)]
@@ -400,11 +414,11 @@ def build_and_check_solver() -> None:
     if np.any(np.abs(controls[:, 3]) > MAX_YAW_RATE_RAD_S + 1e-8):
         raise RuntimeError("acados returned an out-of-bounds control")
 
-    solve_time_ms = 1e3 * float(solver.get_stats("time_tot"))
-    nlp_iterations = int(solver.get_stats("nlp_iter"))
     print(
         f"Configuration: N={HORIZON_STEPS}, dt={HORIZON_SECONDS / HORIZON_STEPS:.3f} s, "
-        f"obstacles={OBSTACLE_COUNT}, reference_height={REFERENCE_PATH_HEIGHT_M:.2f} m"
+        f"obstacles={OBSTACLE_COUNT}, reference_height={REFERENCE_PATH_HEIGHT_M:.2f} m, "
+        f"hessian={HESSIAN_APPROX}, globalization={GLOBALIZATION}, "
+        f"max_sqp_iterations={MAX_SQP_ITERATIONS}"
     )
     print(
         f"acados solve: {solve_time_ms:.3f} ms CPU, "
