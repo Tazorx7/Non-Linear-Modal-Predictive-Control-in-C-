@@ -14,11 +14,42 @@ acceleration/yaw-rate setpoints, but it is not wired into `nmpc_app`, does not
 change flight modes or arm, and does not establish setpoint acceptance or
 vehicle response.
 
+## What remains before an MVP
+
+The current work is a tested prototype, not an end-to-end flight-control
+application. The main gaps, in order, are:
+
+1. **Finish the controller and safety lifecycle:** build a deterministic plant
+   and scenario harness; validate the predictive model and constraints in
+   simulation; add inactive/ready/active/faulted states, deadline handling,
+   safe stop/handoff behavior, and diagnostics.
+2. **Connect the adapter to the control loop:** add connection-loss, mode
+   change, and operator-override handling. The current UDP adapter is
+   loopback-only and does not enter modes or report operator override.
+3. **Validate in SITL:** exercise the C++ adapter with ArduPilot while
+   disarmed, then run tracking, obstacle, and fault scenarios. Establish the
+   control-cycle budget and representative worst-case solver timing. Solver
+   settings remain exploratory; the N=20 obstacle case still fails with the
+   current default.
+4. **Add PX4 support:** select and pin a PX4/SITL version, implement its
+   Offboard mode and handoff behavior, and repeat the acceptance scenarios.
+5. **Close requirements and release gates:** define obstacle uncertainty and
+   coverage, vehicle footprint, measurable tracking/clearance/timing targets,
+   supported deployment versions, pin the acados runtime to a reproducible
+   revision, and finish transitive dependency-license review. HIL and any
+   flight testing require separate safety review.
+
+The detailed checklist and evidence are in [TODO.md](./TODO.md); the product
+acceptance criteria are in [PRD.md](./PRD.md).
+
 Obstacle predictions use spherical samples in local NED coordinates. A single sample at time zero represents a static obstacle; multiple samples represent a moving obstacle, linearly interpolated and required to cover the prediction horizon. `coverage_valid` must confirm the obstacle data covers the predicted reachable region; an empty obstacle list is accepted only with that confirmation. State, reference, and obstacle timestamps use the host monotonic clock. The initial validation defaults are a 100 ms maximum input age and a 2 s prediction horizon; tune them from SITL measurements before operational use.
 
 ## Build and test
 
-Requirements: CMake 3.20 or newer and a C++20 compiler.
+The core build requires CMake 3.20 or newer and a C++20 compiler. The optional
+acados build additionally requires Git and a C compiler; its code-generation
+environment requires Python 3.12 and `uv`. The MAVLink UDP adapter requires a
+POSIX/Linux environment.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -30,10 +61,10 @@ The solver-generation environment is separate from the C++ runtime and uses
 Python 3.12 with `uv`:
 
 ```sh
-uv sync --project tools/acados_codegen --python 3.12
+uv sync --project tools/acados_codegen --python 3.12 --locked
 ```
 
-Build the pinned acados C runtime and generate, solve, and C++-link the
+Build the acados v0.6.1 C runtime, then generate, solve, and C++-link the
 two-sphere prototype:
 
 ```sh
@@ -41,16 +72,25 @@ python3.12 tools/acados_codegen/setup_acados.py
 python3.12 tools/acados_codegen/run_prototype.py
 ```
 
+`setup_acados.py` clones acados at tag `v0.6.1` into
+`build/_deps/acados-src/` when absent. If that checkout already exists, the
+script requires its current commit to have the exact `v0.6.1` tag, updates its
+recursive submodules, configures a Release build with OpenMP, qpOASES, examples,
+and unit tests disabled, and installs into the checkout. `run_prototype.py`
+then invokes the locked Python environment through `uv`, generates the solver,
+and runs its C++ smoke test. Both scripts keep generated/build files under the
+ignored `build/` directory. The setup script does not reset local changes in an
+existing checkout; inspect that checkout before reusing it. Python is used for
+build setup and code generation, not in the control runtime.
+
 The prototype enforces a 0.2 m obstacle margin at shooting nodes and at 10
 interior points per integration interval, plus a 2.5 m/s^2
 acceleration-magnitude limit. Python and C++ independently sample the returned
 trajectory at those points; this is not a continuous collision guarantee.
 The prototype demonstrates replanning around the moving sphere from a
 colliding direct-line reference at N=40 and N=80. The N=20 direct-line case
-does not converge within 300 SQP iterations and is rejected. The setup
-downloads and builds acados under the ignored `build/_deps/` directory.
-Python is used only for code generation and the prototype solve; the generated
-solver is also called from a C++ smoke executable.
+does not converge within 300 SQP iterations and is rejected. The generated
+solver is called from a C++ smoke executable.
 
 The optional `nmpc_acados` target is not part of the default dependency-free
 build. Enable it after generating the solver:
@@ -71,6 +111,10 @@ these are prototype settings, not flight-validated parameters.
 Each controller instance owns mutable solver state and must be called from one
 control thread. Executables linking `nmpc_acados` need the acados library
 directory on `LD_LIBRARY_PATH`; CTest configures this for the integration test.
+
+CI runs separate strict-warning jobs for the dependency-free core, the
+MAVLink fake-peer adapter test, and the generated acados integration. It does
+not yet run SITL or cross-platform acceptance tests.
 
 ### Optional MAVLink UDP adapter
 
@@ -179,7 +223,7 @@ Run the scaffold executable:
 - `include/nmpc/`: public controller and data type interfaces.
 - `src/`: controller-core and optional transport implementations.
 - `app/`: executable entry point.
-- `tests/`: dependency-free tests registered with CTest.
+- `tests/`: core tests and optional acados/MAVLink integration tests.
 - `tools/acados_codegen/`: isolated `uv` environment for solver generation.
 - `PRD.md`: product requirements and implementation plan.
 - `TODO.md`: dependency-aware implementation checklist.
@@ -196,9 +240,10 @@ MAVLink UDP adapter -> shared types + generated MAVLink headers
 
 `Controller` is the solver boundary. `AcadosController` consumes
 `ControlProblem` values and returns a `SolveResult`; generated C solver code is
-called from C++. Python is used only for solver code generation, not in the
-control loop. The optional MAVLink adapter sits outside the controller core;
-the application does not yet compose it with a controller or implement
+called from C++. Python is used for acados build setup and solver generation,
+not in the control loop; the controller has no Python runtime dependency. The
+optional MAVLink adapter sits outside the controller core. The application
+does not yet compose it with a controller or implement
 autopilot-specific mode and handoff behavior, so the app remains only a
 buildable entry point.
 
