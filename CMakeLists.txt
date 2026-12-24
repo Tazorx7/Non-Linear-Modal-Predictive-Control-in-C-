@@ -118,5 +118,25 @@ if(NMPC_ENABLE_ACADOS)
             ENVIRONMENT
                 "LD_LIBRARY_PATH=${NMPC_ACADOS_INSTALL_DIR}/lib"
         )
+
+        add_executable(nmpc_acados_simulation_smoke_tests
+            tests/acados_simulation_smoke_test.cpp
+        )
+        target_include_directories(nmpc_acados_simulation_smoke_tests SYSTEM
+            PRIVATE
+                "${NMPC_ACADOS_GENERATED_DIR}"
+                "${NMPC_ACADOS_INSTALL_DIR}/include"
+                "${NMPC_ACADOS_INSTALL_DIR}/include/blasfeo/include"
+                "${NMPC_ACADOS_INSTALL_DIR}/include/hpipm/include"
+        )
+        target_link_libraries(nmpc_acados_simulation_smoke_tests
+            PRIVATE nmpc_acados
+        )
+        add_test(NAME nmpc_acados_simulation_smoke_tests
+                 COMMAND nmpc_acados_simulation_smoke_tests)
+        set_tests_properties(nmpc_acados_simulation_smoke_tests PROPERTIES
+            ENVIRONMENT
+                "LD_LIBRARY_PATH=${NMPC_ACADOS_INSTALL_DIR}/lib"
+        )
     endif()
 endif()

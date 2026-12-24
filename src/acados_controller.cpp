@@ -13,7 +13,6 @@
 namespace nmpc {
 namespace {
 
-constexpr double safety_margin_m = 0.2;
 constexpr double max_input_box_mps2 = 2.0;
 constexpr double command_tolerance = 1e-5;
 constexpr std::size_t state_size = 7;
@@ -94,7 +93,7 @@ double conservative_radius(const ObstaclePrediction& prediction,
             std::max(max_deviation_m, norm(subtract(sample.center_ned_m, chord_center)));
     }
 
-    return max_radius + max_deviation_m + safety_margin_m;
+    return max_radius + max_deviation_m + obstacle_safety_margin_m;
 }
 
 SolverState solver_state(const VehicleState& state) {

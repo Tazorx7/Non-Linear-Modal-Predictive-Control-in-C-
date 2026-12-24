@@ -19,25 +19,28 @@ vehicle response.
 The current work is a tested prototype, not an end-to-end flight-control
 application. The main gaps, in order, are:
 
-1. **Finish the controller and safety lifecycle:** build a deterministic plant
-   and scenario harness; validate the predictive model and constraints in
-   simulation; add inactive/ready/active/faulted states, deadline handling,
-   safe stop/handoff behavior, and diagnostics.
-2. **Connect the adapter to the control loop:** add connection-loss, mode
-   change, and operator-override handling. The current UDP adapter is
-   loopback-only and does not enter modes or report operator override.
-3. **Validate in SITL:** exercise the C++ adapter with ArduPilot while
-   disarmed, then run tracking, obstacle, and fault scenarios. Establish the
-   control-cycle budget and representative worst-case solver timing. Solver
-   settings remain exploratory; the N=20 obstacle case still fails with the
-   current default.
-4. **Add PX4 support:** select and pin a PX4/SITL version, implement its
+1. **Expand model validation and simulation:** deterministic point-mass smoke
+   tests cover nominal tracking, a constant disturbance, one static sphere,
+   and one time-separated moving crossing obstacle. Add close crossings,
+   infeasible routes, fault injection, and validation against SITL; current
+   smoke results are not acceptance targets.
+2. **Finish the controller lifecycle:** add inactive/ready/active/faulted
+   states, deadline handling, safe stop/handoff behavior, and diagnostics
+   before composing the solver with MAVLink.
+3. **Complete MAVLink integration:** add connection-loss, mode-change, and
+   operator-override handling. The adapter is loopback-only, does not enter
+   modes, and is not connected to the application control loop.
+4. **Complete ArduPilot SITL validation:** the C++ adapter has a disarmed
+   telemetry/transmission smoke check; run closed-loop tracking, obstacle,
+   and fault scenarios only after lifecycle/handoff behavior is tested.
+   Establish cycle budgets and representative worst-case solver timing. The
+   N=20 obstacle case still fails with the current default.
+5. **Add PX4 support:** select and pin a PX4/SITL version, implement its
    Offboard mode and handoff behavior, and repeat the acceptance scenarios.
-5. **Close requirements and release gates:** define obstacle uncertainty and
+6. **Close requirements and release gates:** define obstacle uncertainty and
    coverage, vehicle footprint, measurable tracking/clearance/timing targets,
-   supported deployment versions, pin the acados runtime to a reproducible
-   revision, and finish transitive dependency-license review. HIL and any
-   flight testing require separate safety review.
+   supported deployment versions, and finish transitive dependency-license
+   review. HIL and any flight testing require separate safety review.
 
 The detailed checklist and evidence are in [TODO.md](./TODO.md); the product
 acceptance criteria are in [PRD.md](./PRD.md).
@@ -72,16 +75,16 @@ python3.12 tools/acados_codegen/setup_acados.py
 python3.12 tools/acados_codegen/run_prototype.py
 ```
 
-`setup_acados.py` clones acados at tag `v0.6.1` into
-`build/_deps/acados-src/` when absent. If that checkout already exists, the
-script requires its current commit to have the exact `v0.6.1` tag, updates its
-recursive submodules, configures a Release build with OpenMP, qpOASES, examples,
-and unit tests disabled, and installs into the checkout. `run_prototype.py`
-then invokes the locked Python environment through `uv`, generates the solver,
-and runs its C++ smoke test. Both scripts keep generated/build files under the
-ignored `build/` directory. The setup script does not reset local changes in an
-existing checkout; inspect that checkout before reusing it. Python is used for
-build setup and code generation, not in the control runtime.
+`setup_acados.py` clones acados at tag `v0.6.1` and verifies commit
+`de42a54bf31d95bcea907ebc280b6ec678c7bd36` in
+`build/_deps/acados-src/`. It updates recursive submodules, configures a
+Release build with OpenMP, qpOASES, acados/BLASFEO examples, and unit tests
+disabled, and installs into the checkout. `run_prototype.py` invokes the
+locked Python environment through `uv`, generates the solver, and runs its C++
+smoke test. Both scripts keep generated/build files under the ignored `build/` directory.
+The setup script does not reset local changes in an existing checkout; inspect
+that checkout before reusing it. Python is used for build setup and code
+generation, not in the control runtime.
 
 The prototype enforces a 0.2 m obstacle margin at shooting nodes and at 10
 interior points per integration interval, plus a 2.5 m/s^2
@@ -112,9 +115,19 @@ Each controller instance owns mutable solver state and must be called from one
 control thread. Executables linking `nmpc_acados` need the acados library
 directory on `LD_LIBRARY_PATH`; CTest configures this for the integration test.
 
+With acados enabled, CTest also runs deterministic closed-loop smoke
+simulations using the prototype point-mass equations at 0.1 s for 20 steps. A
+1 m nominal target ended at 0.0014 m position error; with a static 0.1 m sphere
+near the route, the run ended at 0.0025 m error and measured 0.20 m minimum
+sampled surface clearance. A moving sphere crossing the reference path at a
+different time ended at 0.0014 m error and measured 0.6081 m minimum sampled
+clearance. With a constant 0.1 m/s^2 eastward plant disturbance, final position
+error was 0.0133 m. The plant remains ideal; these smoke results are not flight
+or acceptance evidence, and sampled clearance is not a continuous guarantee.
+
 CI runs separate strict-warning jobs for the dependency-free core, the
-MAVLink fake-peer adapter test, and the generated acados integration. It does
-not yet run SITL or cross-platform acceptance tests.
+MAVLink fake-peer adapter test, and the acados controller plus deterministic
+simulation tests. It does not yet run SITL or cross-platform acceptance tests.
 
 ### Optional MAVLink UDP adapter
 

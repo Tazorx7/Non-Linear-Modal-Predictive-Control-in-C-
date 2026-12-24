@@ -7,25 +7,11 @@ ROOT = Path(__file__).resolve().parents[2]
 ACADOS_SOURCE = ROOT / "build" / "_deps" / "acados-src"
 ACADOS_BUILD = ROOT / "build" / "_deps" / "acados-build"
 ACADOS_TAG = "v0.6.1"
+ACADOS_COMMIT = "de42a54bf31d95bcea907ebc280b6ec678c7bd36"
 
 
 def main() -> None:
-    if ACADOS_SOURCE.exists():
-        checkout_tag = subprocess.run(
-            ["git", "-C", str(ACADOS_SOURCE), "describe", "--tags", "--exact-match"],
-            check=True,
-            capture_output=True,
-            text=True,
-        ).stdout.strip()
-        if checkout_tag != ACADOS_TAG:
-            raise RuntimeError(
-                f"Expected acados {ACADOS_TAG} at {ACADOS_SOURCE}, found {checkout_tag}"
-            )
-        subprocess.run(
-            ["git", "-C", str(ACADOS_SOURCE), "submodule", "update", "--init", "--recursive"],
-            check=True,
-        )
-    else:
+    if not ACADOS_SOURCE.exists():
         subprocess.run(
             [
                 "git",
@@ -41,6 +27,23 @@ def main() -> None:
             check=True,
         )
 
+    checkout_commit = subprocess.run(
+        ["git", "-C", str(ACADOS_SOURCE), "rev-parse", "HEAD"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    if checkout_commit != ACADOS_COMMIT:
+        raise RuntimeError(
+            f"Expected acados commit {ACADOS_COMMIT} ({ACADOS_TAG}) at "
+            f"{ACADOS_SOURCE}, found {checkout_commit}"
+        )
+
+    subprocess.run(
+        ["git", "-C", str(ACADOS_SOURCE), "submodule", "update", "--init", "--recursive"],
+        check=True,
+    )
+
     subprocess.run(
         [
             "cmake",
@@ -54,6 +57,7 @@ def main() -> None:
             "-DACADOS_WITH_QPOASES=OFF",
             "-DACADOS_EXAMPLES=OFF",
             "-DACADOS_UNIT_TESTS=OFF",
+            "-DBLASFEO_EXAMPLES=OFF",
         ],
         check=True,
     )

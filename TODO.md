@@ -16,6 +16,10 @@ means its tests/evidence exist; it does not imply real-flight readiness.
   and LOCAL_POSITION_NED at about 2 Hz after requesting telemetry. Entered
   Guided (custom mode 4) while disarmed and transmitted six zero-acceleration
   local-NED setpoints at 2 Hz; no arming occurred.
+- [x] **C++ MAVLink adapter SITL smoke:** while ArduCopter remained in
+  STABILIZE and disarmed, received fresh local-NED/attitude telemetry and
+  transmitted one zero acceleration/yaw-rate setpoint. No mode or arm command
+  was issued; UDP transmission does not prove setpoint acceptance or actuation.
 - [x] **PX4 SITL discovery:** no `px4` executable or PX4 checkout was found in
   PATH or the common home-directory locations checked; PX4 setup/version still
   needs to be selected.
@@ -39,16 +43,69 @@ means its tests/evidence exist; it does not imply real-flight readiness.
   20/40/80-step horizons and one/two obstacle cases.
 - [x] **Collision-challenging prototype benchmark:** demonstrate replanning at
   N=40/80 and record the N=20 non-convergence case.
-- [>] **Current active task:** finish the optional MAVLink UDP adapter and
-  validate its behavior in tests and disarmed SITL; then establish a
-  control-cycle budget and representative timing before choosing solver
-  settings or a publication rate.
+- [>] **Current active task:** expand deterministic simulation to close-
+  crossing, infeasibility, and fault scenarios. The accepted interim contract
+  keeps active control disabled; resolve vehicle-specific limits and tested
+  handoff behavior before any closed-loop acceptance.
+
+## Triage: recommended order for remaining work
+
+These are dependency-ordered work packages, not independent checkbox batches.
+Keep the detailed section checklists below as the evidence record.
+
+1. **Set the operating contract** (sections 1–3): choose supported firmware,
+   host/compiler, local-frame conversions, vehicle footprint, obstacle
+   uncertainty/coverage, no-solution behavior, and provisional acceptance
+   thresholds. Finish transitive license review in parallel. Do not activate a
+   controller while these safety inputs remain undefined.
+2. **Complete the model and simulation harness** (sections 2, 4, 6): validate
+   the discrete dynamics and configurable bounds; extend the ideal point-mass
+   plant's nominal, disturbed, static, and time-separated moving-crossing
+   scenarios to close interactions, infeasible routes, and fault cases. Use
+   these tests to establish measurable clearance/tracking targets before
+   closed-loop SITL.
+3. **Verify and finish MAVLink integration** (sections 7–9): the disarmed C++
+   adapter smoke check is complete. Add explicit connection/mode/override
+   reporting, stack-specific conversions, and tested handoff behavior. The
+   fake-peer and disarmed smoke tests are not evidence of setpoint acceptance
+   or actuation.
+   PX4 version selection can proceed in parallel; implement its adapter after
+   the shared transport and safety contract are stable.
+4. **Add controller lifecycle and fault handling** (section 5): compose solver
+   and transport only after their contracts are defined. Require explicit
+   activation; bound cycle time; stop publishing stale commands on input,
+   solver, deadline, link, mode, or operator faults; emit diagnostics and test
+   each path.
+5. **Run ArduPilot SITL acceptance and set the budget** (sections 8, 10): run
+   nominal tracking, static/moving obstacles, and fault cases; record tracking,
+   clearance, freshness, and worst-case cycle metrics. Only then choose a
+   publication rate or solver settings. The N=20 direct-line default case
+   remains a known convergence failure.
+6. **Complete PX4 and cross-stack acceptance** (sections 9–10): pin the PX4
+   release/backend, repeat the same scenarios and metrics, verify mode/override/
+   handoff behavior, and resolve differences before claiming MVP coverage.
+7. **Close release gates** (sections 11–12): make setup, benchmark, and safe
+   handoff instructions reproducible; review SITL evidence before HIL. HIL and
+   any propeller-on flight test remain separately approved activities.
+
+**Immediate next action:** expand the simulation to infeasible routes and
+injected faults, then resolve vehicle-specific targets and handoff behavior.
+The current moving-crossing case is time-separated and does not demonstrate
+close-interaction robustness. Do not attempt autopilot closed-loop control
+until lifecycle, deadline, and handoff behavior are implemented and tested.
 
 ## 1. Confirm contracts and measurable targets
 
 - [ ] Record the supported Linux distribution/compiler and exact target
-  versions; ArduPilot checkout is known, PX4 is not installed in the checked
-  locations.
+  versions; the local ArduPilot test checkout is commit
+  `e96bd9053e6e1ad0b633872590d8ae8a0fe8e450` (nearest tag
+  `ArduPilot-4.6.0-beta1-9416-ge96bd9053e`), not yet an approved supported
+  release;
+  PX4 is not installed in the checked locations.
+- [x] Record the accepted interim contract: ArduPilot SITL first; no arming,
+  mode changes, or active setpoint control; the 0.2 m solver margin is not a
+  flight clearance; vehicle-specific numeric limits remain TBD; faulted tests
+  abort without an automatic fallback.
 - [x] Confirm the initial model: 3D point-mass position/velocity plus yaw,
   acceleration and yaw-rate inputs, gravity convention, and discretization.
 - [x] Specify local NED coordinates, SI units, and a monotonic timestamp clock
@@ -92,8 +149,10 @@ means its tests/evidence exist; it does not imply real-flight readiness.
   standalone C solver code; the application links and calls it from C++.
 - [x] Pin CasADi 3.8.1 and acados/acados_template v0.6.1/0.5.1 in the
   build-time `uv` project; record upstream licenses for review.
-- [ ] Confirm transitive solver dependency licenses and reproducible build
-  instructions for the acados C runtime.
+- [x] Pin the acados C runtime to commit
+  `de42a54bf31d95bcea907ebc280b6ec678c7bd36`; `setup_acados.py` verifies this
+  commit and the README documents the build.
+- [ ] Confirm transitive solver dependency licenses.
 - [x] Generate a small C++-linkable acados OCP and verify solver generation,
   linking, and a smoke solve without any flight-stack dependency.
 - [x] Integrate the generated solver behind the C++ `Controller` interface;
@@ -142,13 +201,24 @@ means its tests/evidence exist; it does not imply real-flight readiness.
 
 ## 6. Build a deterministic simulation and test harness
 
-- [ ] Add a lightweight simulated plant that consumes acceleration/yaw-rate
-  commands and produces timestamped state.
-- [ ] Add repeatable nominal tracking, disturbances, static obstacles, moving
-  obstacles, crossing paths, narrow passages, and infeasible-path scenarios.
+- [x] Add an ideal point-mass test plant that consumes bounded
+  acceleration/yaw-rate commands and produces local-NED state.
+- [x] Add deterministic 20-step nominal and static-sphere closed-loop smoke
+  scenarios; verify command bounds, reduced position error, and sampled
+  clearance at the configured prototype margin.
+- [x] Add one deterministic moving-obstacle case crossing the reference path
+  at a different time; minimum sampled clearance was 0.6081 m. This does not
+  establish close-interaction robustness.
+- [x] Add one deterministic constant 0.1 m/s^2 eastward plant disturbance;
+  final position error was 0.0133 m.
+- [ ] Add repeated/varied disturbances, close crossing interactions, narrow
+  passages, and infeasible-path scenarios.
 - [ ] Add injection for stale/invalid obstacle and state inputs, solver failures,
   deadline misses, and communication faults.
-- [ ] Report acceptance metrics and make test seeds/scenarios reproducible.
+- [x] Report nominal, disturbed, static, and time-separated moving-crossing
+  smoke position error and minimum sampled clearance.
+- [ ] Define acceptance metrics and report them across scenarios; preserve
+  deterministic seeds and test conditions.
 
 ## 7. Add shared MAVLink integration
 
@@ -179,8 +249,9 @@ means its tests/evidence exist; it does not imply real-flight readiness.
 - [ ] Verify setpoint acceptance/vehicle response in a controlled SITL
   scenario. MAVLink provides no direct acknowledgment for this message, and
   the disarmed baseline cannot verify actuation.
-- [ ] Exercise the C++ UDP adapter against SITL while disarmed; confirm
-  telemetry and message transmission without claiming setpoint actuation.
+- [x] Exercise the C++ UDP adapter against SITL while disarmed; confirm fresh
+  telemetry and one outbound zero-setpoint message. No mode/arm command was
+  issued; transmission does not establish acceptance or actuation.
 - [ ] Run nominal tracking, static/moving obstacle, operator-mode-change, stale
   input, and link-loss scenarios; record results and timing.
 - [ ] Document ArduPilot-specific mode and handoff behavior.
